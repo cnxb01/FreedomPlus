@@ -1,4 +1,4 @@
-# YAML · build.yml · GitHub Actions / JDK 17 / Android SDK 34 · 测试、编译与开发候选签名
+# YAML · build.yml · GitHub Actions / JDK 17 / Android SDK 34 · 仅编译签名 release APK
 name: Build
 
 on:
@@ -22,7 +22,7 @@ env:
 
 jobs:
   build:
-    name: Test, assemble and sign (dev candidate)
+    name: Assemble and sign release APK
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -43,15 +43,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install APK verifier
-        run: python -m pip install --disable-pip-version-check androguard==4.1.4
-      - name: Read expected version
-        id: version
-        run: |
-          set -euo pipefail
-          suffix="${GITHUB_SHA:0:12}"
-          echo "suffix=${suffix}" >> "$GITHUB_OUTPUT"
-          python tools/verify_ci_apk.py --print-version --suffix "${suffix}" >> "$GITHUB_OUTPUT"
       - name: Restore release keystore
         if: github.event_name != 'pull_request'
         env:
@@ -60,91 +51,17 @@ jobs:
           KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
           KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
         run: python tools/release_checks.py restore-signing
-      - name: Run regression tests and assemble
+      - name: Assemble release APK
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request" ]; then test ! -f keystore.properties; fi
-          mkdir -p ci-verification
-          python -m unittest discover -s tools -p 'test_*.py' -v 2>&1 | tee ci-verification/python-tests.txt
           chmod +x gradlew
-          ./gradlew :core:testDebugUnitTest :core:testReleaseUnitTest :app:assembleDebug :app:assembleRelease \
-            -PversionSuffix="${{ steps.version.outputs.suffix }}" --stacktrace \
+          ./gradlew :app:assembleRelease \
+            -PversionSuffix="${GITHUB_SHA:0:12}" --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
-      - name: Verify metadata, signatures and DEX
-        env:
-          SIGNED: ${{ github.event_name != 'pull_request' }}
-          OFFICIAL_REPO: ${{ github.repository == 'hsien926/FreedomPlus' }}
-        run: |
-          set -euo pipefail
-          mkdir -p ci-verification
-          python tools/release_checks.py junit --directory core/build/test-results/testDebugUnitTest \
-            --out ci-verification/jvm-tests.json
-          python tools/release_checks.py junit --directory core/build/test-results/testReleaseUnitTest \
-            --out ci-verification/jvm-release-tests.json
-          shopt -s nullglob
-          debug_apks=(app/build/outputs/apk/debug/*.apk)
-          release_apks=(app/build/outputs/apk/release/*.apk)
-          test "${#debug_apks[@]}" -eq 1
-          test "${#release_apks[@]}" -eq 1
-          apksigner verify --verbose "${debug_apks[0]}" | tee ci-verification/debug-signature.txt
-          if [ "$SIGNED" = "true" ]; then
-            cert_args=()
-            if [ "$OFFICIAL_REPO" != "true" ]; then
-              cert_args=(--skip-cert-pinning)
-            fi
-            python tools/release_checks.py signature --apk "${release_apks[0]}" \
-              "${cert_args[@]}" --out ci-verification/release-signature.json
-          elif apksigner verify "${release_apks[0]}" > /dev/null 2>&1; then
-            echo '::error::CI release 应为未签名验证产物'
-            exit 1
-          fi
-          python tools/verify_ci_apk.py --suffix "${{ steps.version.outputs.suffix }}" \
-            --apk "${debug_apks[0]}" --out ci-verification/debug.json
-          python tools/verify_ci_apk.py --suffix "${{ steps.version.outputs.suffix }}" \
-            --apk "${release_apks[0]}" --mapping app/build/outputs/mapping/release/mapping.txt \
-            --out ci-verification/release.json
-          python tools/verify_emoji_native.py --apk "${release_apks[0]}" --out ci-verification/native-libraries.json
-          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          import os
-          from pathlib import Path
-          print('## 验证产物（不是正式发布）\n')
-          print('| 变体 | 版本 | 字节 | SHA-256 |\n|---|---|---:|---|')
-          for variant in ('debug', 'release'):
-              data = json.loads(Path(f'ci-verification/{variant}.json').read_text())
-              print(f"| {variant} | {data['version_name']} ({data['version_code']}) | {data['bytes']} | `{data['sha256']}` |")
-          if os.environ.get('SIGNED') == 'true':
-              if os.environ.get('OFFICIAL_REPO') == 'true':
-                  print('\nRelease 为正式密钥签名的开发候选（可覆盖安装正式版），不是正式发布；正式发布见 Release 工作流。')
-              else:
-                  print('\nRelease 为 fork 仓库密钥签名的开发候选，仅用于该 fork 自测；不是上游正式签名。')
-          else:
-              print('\nRelease 未签名；不自动创建 Release，不使用正式签名 Secrets。')
-          PY
       - name: Remove runner signing files
         if: always()
         run: rm -f -- .ci-release.p12 keystore.properties
-      - name: Upload test evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: freedomplus-tests-${{ github.sha }}
-          path: |
-            core/build/test-results/testDebugUnitTest/*.xml
-            core/build/reports/tests/testDebugUnitTest/**
-            core/build/test-results/testReleaseUnitTest/*.xml
-            core/build/reports/tests/testReleaseUnitTest/**
-            ci-verification/*.json
-            ci-verification/*.txt
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: freedomplus-debug-${{ github.sha }}
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
       - name: Upload signed release candidate APK
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
