@@ -752,6 +752,22 @@ object DexkitBuilder {
                 KLogCat.tagI(TAG, "longPressEvent 命中(动态接口=$ifaceName, onLongPressAwemeSure): ${it.name}")
                 return it
             }
+
+            // 41.3.0：长按接口 X.11ah 被大量类实现（图片/直播/图文/青少年模式等），
+            // 仅凭 Aweme/Context 字段无法唯一命中，singleOrNull 会落空。
+            // 视频 feed 的长按监听类独有「持有 LongPressLayout 字段」这一特征，
+            // 用它从众多实现中唯一锁定（41.3.0 为 X.0XCo）。
+            val layoutLinked = bridge.findClass {
+                matcher {
+                    interfaces { add { className = ifaceName } }
+                    addField { type = longPressLayoutName }
+                    addField { type = "com.ss.android.ugc.aweme.feed.model.Aweme" }
+                }
+            }
+            layoutLinked.singleOrNull()?.let {
+                KLogCat.tagI(TAG, "longPressEvent 命中(动态接口=$ifaceName, LongPressLayout+Aweme): ${it.name}")
+                return it
+            }
         }
 
         // 2) 回退：旧版 @EnclosingClass(LongPressLayout) 内部接口特征

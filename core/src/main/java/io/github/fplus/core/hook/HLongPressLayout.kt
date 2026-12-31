@@ -334,8 +334,11 @@ class HLongPressLayout : BaseHook() {
         val y = if (state.down_raw_y >= 0f) state.down_raw_y else state.down_y
         val action = resolveLongPressAction(x, y)
 
-        // 未命中原生长按监听类时，在模块接管/禁用该手势后兜底发送 ACTION_CANCEL，取消尚未触发的原生定时器。
-        if (LongPressPolicy.shouldBlockNative(action) && hookedListenerClasses.isEmpty()) {
+        // 无论是否命中长按监听类，只要本次长按需要接管（插件菜单/模块设置）或禁用，
+        // 都发送 ACTION_CANCEL 取消宿主的原生定时器。
+        // 抖音 41.3.0 起长按接口 X.11ah 被大量类实现，DexKit 的 singleOrNull 无法唯一命中，
+        // 长按监听类 hook 常处于未命中状态；此时 setResultVoid 拦截无效，必须依赖 CANCEL 兜底。
+        if (LongPressPolicy.shouldBlockNative(action)) {
             sendSyntheticCancel(view, state)
         }
 
