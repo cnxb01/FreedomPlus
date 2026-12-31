@@ -908,6 +908,15 @@ class HVideoViewHolder : BaseHook() {
     @OnAfter("bind")
     fun bindAfter(params: MethodParam) {
         hookBlockRunning(params) {
+            // 抖音 41.x 起，宿主内部不再调用 getAweme()（改直接访问字段），
+            // 上面的 getAweme hook 因此不再触发，HVideoViewHolder.aweme 恒为 null，
+            // 首页复制链接下载会提示「未获取到基本信息」。
+            // bind(Aweme) 每次绑定视频数据时必然被调用，且第一个参数就是 Aweme，
+            // 从这里同步缓存当前视频信息，作为更可靠的来源。
+            val boundAweme = params.args.firstOrNull() as? Aweme
+            if (boundAweme != null) {
+                HVideoViewHolder.aweme = boundAweme
+            }
             refreshOptionBar(params)
         }.onFailure {
             XplerLog.e(it)
