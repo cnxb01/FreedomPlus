@@ -388,6 +388,15 @@ class DownloadLogic(
         notify: IProgressNotification,
         progress_text: String,
     ): ImageDownloadResult {
+        // 动图（image.video 非空）且开启「实况/动图保存视频」时，组装成单文件动态照片；
+        // 组装失败则回退为「静态图 + 视频」分开保存。
+        if (video_required && video_url != null) {
+            val assembled = assemble_motion_photo(index, image, video_url, notify, progress_text)
+            if (assembled != null) {
+                // 视频已内嵌进图片，无需单独 video_file。
+                return ImageDownloadResult(assembled, video_required = false)
+            }
+        }
         val image_file = download_image_asset(
             image.watermarkFreeImageUrlList().firstOrNull(),
             File(mImageParent.need(), mPureFileName.secureFilename("_${index + 1}.jpg")),
@@ -399,6 +408,38 @@ class DownloadLogic(
             notify, progress_text,
         ) else null
         return ImageDownloadResult(image_file, video_required, video_file)
+    }
+
+    /**
+     * 组装动图为单文件动态照片（Google Motion Photo + 荣耀尾标）。
+     * 成功返回输出文件，失败返回 null（回退分开保存）。
+     */
+    private suspend fun assemble_motion_photo(
+        index: Int,
+        image: ImageUrlStruct,
+        video_url: String,
+        notify: IProgressNotification,
+        progress_text: String,
+    ): File? {
+        val work = File(mImageParent.need(), ".freedom-motion-${System.currentTimeMillis()}-$index")
+        val still = File(work, "still.jpg")
+        val video = File(work, "motion.mp4")
+        val output = File(mImageParent.need(), mPureFileName.secureFilename("_${index + 1}.jpg"))
+        return try {
+            if (!work.mkdirs()) return null
+            val still_downloaded = download_image_asset(
+                image.watermarkFreeImageUrlList().firstOrNull(), still, notify, progress_text, transcode_image = true,
+            ) ?: return null
+            val video_downloaded = download_image_asset(video_url, video, notify, progress_text) ?: return null
+            MotionPhotoAssembler.assemble(still_downloaded, video_downloaded, output)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            XplerLog.e(error)
+            null
+        } finally {
+            runCatching { work.deleteRecursively() }
+        }
     }
 
     private suspend fun download_image_asset(

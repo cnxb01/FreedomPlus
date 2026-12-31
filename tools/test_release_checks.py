@@ -184,9 +184,10 @@ class SigningConfigurationTests(TemporaryDirectoryTests):
         environment = self.environment()
         self.assertEqual(set(environment), set(SIGNING_SECRETS))
         restore_signing(self.root, environment)
-        self.assertEqual((self.root / '.ci-release.jks').read_bytes(), b'test-fixture-keystore')
+        self.assertEqual((self.root / '.ci-release.p12').read_bytes(), b'test-fixture-keystore')
         config = (self.root / 'keystore.properties').read_text(encoding='ascii')
-        self.assertIn('storeFile=.ci-release.jks\n', config)
+        self.assertIn('storeFile=.ci-release.p12\n', config)
+        self.assertIn('storeType=PKCS12\n', config)
         self.assertIn('storePassword=\\ store\\\\pass\\:\\=\\!\\#\\n\\u5bc6\\u7801\n', config)
         self.assertIn('keyAlias=release\\ alias\n', config)
 
@@ -214,7 +215,7 @@ class SigningConfigurationTests(TemporaryDirectoryTests):
         with self.assertRaises(FileExistsError):
             restore_signing(self.root, self.environment())
         self.assertEqual(existing.read_bytes(), b'local-configuration')
-        self.assertFalse((self.root / '.ci-release.jks').exists())
+        self.assertFalse((self.root / '.ci-release.p12').exists())
 
     def test_properties_escape_supplementary_unicode_and_control_characters(self):
         self.assertEqual(property_value('\U0001f512\r\n\t\f'), '\\ud83d\\udd12\\r\\n\\t\\f')

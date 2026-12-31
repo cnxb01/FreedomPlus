@@ -38,3 +38,6 @@ smali/
 .serena/
 work/
 __pycache__/
+
+# 本地签名密钥与凭证（已存资料库，禁止入库）
+keystore/

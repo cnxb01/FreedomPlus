@@ -116,7 +116,7 @@ jobs:
           cat release-artifacts/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Remove runner signing files
         if: always()
-        run: rm -f -- .ci-release.jks keystore.properties
+        run: rm -f -- .ci-release.p12 keystore.properties
       - name: Upload test and signature evidence
         if: always()
         uses: actions/upload-artifact@v4

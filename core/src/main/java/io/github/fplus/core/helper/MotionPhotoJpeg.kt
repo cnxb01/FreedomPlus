@@ -78,6 +78,39 @@ internal object MotionPhotoJpeg {
         }
     }
 
+    /**
+     * 在 Google Motion Photo（JPEG + XMP + MP4）末尾追加荣耀/华为的 60 字节 LIVE_ 尾标，
+     * 让荣耀/华为相册（MagicOS/HarmonyOS）也能识别为动态照片。
+     *
+     * 荣耀/华为相册不读 XMP，只认文件末尾 60 字节的私有尾标（见
+     * live-photo-box 的 HuaweiMovingPhotoProtocol.BuildTail）：
+     *   [+0..+5]   "v6_f{XX}"       封面帧号（0 表示静态图是第 0 帧）
+     *   [+20..+27] "{PPP}:{QQQQ}"   封面帧:总帧数
+     *   [+40..+51] "LIVE_{NNNN}"    MP4 大小 + 20（实况检测标记）
+     * 其余字节用 ASCII 空格（0x20）填充。
+     *
+     * 追加尾标不影响 Google/小米相册（它们按 XMP 的 Item:Length 定位视频，视频仍在尾标之前）。
+     *
+     * @param file        已写好的 Motion Photo 文件（就地追加尾标）。
+     * @param videoLength 视频（动轨）字节数；LIVE_ 字段 = 该值 + 20。
+     * @param totalFrames 视频总帧数（从动轨统计，不是毫秒时长）。
+     * @param coverFrame  封面帧号，默认 0。
+     * @return 追加后的文件（同一 [file]）。
+     */
+    fun appendHonorTail(file: File, videoLength: Long, totalFrames: Int, coverFrame: Int = 0): File {
+        val tail = ByteArray(60) { 0x20 }
+        fun put(offset: Int, text: String) {
+            val bytes = text.toByteArray(Charsets.US_ASCII)
+            val len = minOf(bytes.size, 60 - offset)
+            bytes.copyInto(tail, offset, 0, len)
+        }
+        put(0, "v6_f$coverFrame")
+        put(20, "$coverFrame:$totalFrames")
+        put(40, "LIVE_${videoLength + 20}")
+        file.appendBytes(tail)
+        return file
+    }
+
     fun inspect(file: File, checkpoint: () -> Unit = {}): Layout {
         val jpeg = scan_jpeg(file, checkpoint)
         val xmp = jpeg.xmp ?: throw IOException("实况图片没有 XMP")

@@ -104,12 +104,13 @@ def restore_signing(root: Path, environment: dict) -> None:
         raise ValueError('KEYSTORE_BASE64 不是有效的 Base64 密钥库') from None
     if not keystore:
         raise ValueError('KEYSTORE_BASE64 解码后为空')
-    store_path = root / '.ci-release.jks'
+    store_path = root / '.ci-release.p12'
     properties_path = root / 'keystore.properties'
     if store_path.exists() or properties_path.exists():
         raise FileExistsError('拒绝覆盖已有的本地签名配置')
     properties = '\n'.join([
-        'storeFile=.ci-release.jks',
+        'storeFile=.ci-release.p12',
+        'storeType=PKCS12',
         'storePassword=' + property_value(environment['KEYSTORE_STORE_PASSWORD']),
         'keyAlias=' + property_value(environment['KEYSTORE_KEY_ALIAS']),
         'keyPassword=' + property_value(environment['KEYSTORE_KEY_PASSWORD']),

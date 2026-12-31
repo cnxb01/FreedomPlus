@@ -91,6 +91,9 @@ android {
                 storePassword keystoreProps.getProperty("storePassword")
                 keyAlias keystoreProps.getProperty("keyAlias")
                 keyPassword keystoreProps.getProperty("keyPassword")
+                // fork 用 PKCS12（.p12）格式固定签名密钥库；显式声明类型，
+                // 避免 AGP 按 .jks 扩展名误判为旧式 JKS 导致解析失败。
+                storeType "PKCS12"
             }
         }
     }
