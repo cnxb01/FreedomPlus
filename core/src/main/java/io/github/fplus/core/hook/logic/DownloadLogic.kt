@@ -237,7 +237,9 @@ class DownloadLogic(
     ) {
         val save_video = config.isLivePhotoVideo
         val results = structs.mapIndexed { index, image ->
-            val video_required = save_video && runCatching { image.video != null }.getOrDefault(false)
+            // 动图判断：livePhotoType==1 / clipType∈{1,3,4,5} / video 非空，任一命中即动图。
+            val is_live = runCatching { image.isLivePhoto() || image.video != null }.getOrDefault(false)
+            val video_required = save_video && is_live
             val video_url = if (video_required) runCatching {
                 image.animatedVideoUrlList().firstOrNull { it.isNotBlank() }
             }.getOrNull() else null

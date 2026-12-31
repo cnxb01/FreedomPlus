@@ -180,11 +180,24 @@ internal fun watermarkFreeImageUrls(image: Any): List<String> {
 }
 
 /**
- * 图文动图的视频地址（空 = 静态图）。
+ * 判断这张图是否是「动图 / 实况照片（live photo）」。
  *
- * 图文动图在数据层是「静态图 + 一段短视频」：`ImageUrlStruct.video` 非空即动图
- * （旁边还有 `imgDuration`、`livePhotoType` 佐证）。该字段名未混淆，
- * 39.9.0（jadx）与 40.8.0（MT）都确认存在。
+ * 抖音 41.x 判断动图的主标识是 `livePhotoType == 1`（见反编译 `X.C1Y7F.LIZIZ()`：
+ * `if (urlStruct.livePhotoType != 1) return false`），而非 `video != null`。
+ * `clipType ∈ {1,3,4,5}` 也是动图 clip 的佐证（`X.C1Y94.LJIIJJI()`）。
+ * 两者任一命中即视为动图，避免部分动图 `video` 字段为空时被误判成静态图。
+ */
+fun ImageUrlStruct.isLivePhoto(): Boolean {
+    return runCatching {
+        livePhotoType == 1 || clipType == 1 || clipType == 3 || clipType == 4 || clipType == 5
+    }.getOrDefault(false)
+}
+
+/**
+ * 图文动图的视频地址（空 = 无动图视频可下载）。
+ *
+ * 图文动图在数据层是「静态图 + 一段短视频」：`ImageUrlStruct.video` 非空即可取播放地址
+ * （字段名未混淆，39.9.0 / 40.8.0 / 41.3.0 均确认）。`livePhotoType` / `imgDuration` 是佐证。
  */
 fun ImageUrlStruct.animatedVideoUrlList(): List<String> {
     val video = video ?: return emptyList()
