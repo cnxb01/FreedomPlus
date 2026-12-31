@@ -235,15 +235,17 @@ class DownloadLogic(
         notify: IProgressNotification,
         is_webdav: Boolean,
     ) {
-        val save_video = config.isLivePhotoVideo
+        val save_extra_video = config.isLivePhotoVideo
         val results = structs.mapIndexed { index, image ->
-            // 动图判断：livePhotoType==1 / clipType∈{1,3,4,5} / video 非空，任一命中即动图。
+            // 实况图判断：livePhotoType==1 / clipType∈{1,3,4,5} / video 非空，任一命中即实况图。
+            // 实况图默认组装成动态照片（单文件 live photo）；isLivePhotoVideo 只控制
+            // 组装失败时是否额外回退保存独立 mp4（对齐评论区实况下载的行为）。
             val is_live = runCatching { image.isLivePhoto() || image.video != null }.getOrDefault(false)
-            val video_required = save_video && is_live
-            val video_url = if (video_required) runCatching {
+            val video_url = if (is_live) runCatching {
                 image.animatedVideoUrlList().firstOrNull { it.isNotBlank() }
             }.getOrNull() else null
-            download_image_item(index, image, video_url, video_required, notify, "${index + 1}/${structs.size} %s%%")
+            val video_required = is_live && video_url != null
+            download_image_item(index, image, video_url, video_required, save_extra_video, notify, "${index + 1}/${structs.size} %s%%")
         }
         val summary = ImageDownloadSummary(results)
         summary.files.forEach { file ->
@@ -387,11 +389,12 @@ class DownloadLogic(
         image: ImageUrlStruct,
         video_url: String?,
         video_required: Boolean,
+        save_extra_video: Boolean,
         notify: IProgressNotification,
         progress_text: String,
     ): ImageDownloadResult {
-        // 动图（image.video 非空）且开启「实况/动图保存视频」时，组装成单文件动态照片；
-        // 组装失败则回退为「静态图 + 视频」分开保存。
+        // 实况图：优先组装成单文件动态照片（Google Motion Photo + 荣耀尾标）；
+        // 组装失败则回退为「静态图」或「静态图 + 独立视频」分开保存。
         if (video_required && video_url != null) {
             val assembled = assemble_motion_photo(index, image, video_url, notify, progress_text)
             if (assembled != null) {
@@ -404,12 +407,12 @@ class DownloadLogic(
             File(mImageParent.need(), mPureFileName.secureFilename("_${index + 1}.jpg")),
             notify, progress_text, transcode_image = true,
         )
-        val video_file = if (video_required) download_image_asset(
+        val video_file = if (video_required && save_extra_video) download_image_asset(
             video_url,
             File(mImageParent.need(), mPureFileName.secureFilename("_${index + 1}.mp4")),
             notify, progress_text,
         ) else null
-        return ImageDownloadResult(image_file, video_required, video_file)
+        return ImageDownloadResult(image_file, video_required && save_extra_video, video_file)
     }
 
     /**
