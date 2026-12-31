@@ -302,7 +302,7 @@ class HMainActivity : BaseHook() {
             DownloadLogic(
                 this@HMainActivity,
                 activity,
-                HVideoViewHolder.aweme,
+                HVerticalViewPager.currentAweme ?: HVideoViewHolder.aweme,
             )
         }
     }
