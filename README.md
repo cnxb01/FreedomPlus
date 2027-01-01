@@ -2,7 +2,7 @@
 
 FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基于 **Xposed**，以 **Root + LSPosed** 环境为安装与适配基准。可在抖音内保存视频、图文图片和背景音乐，精简界面，调整清爽模式、沉浸式播放与手势，也可将选定媒体上传到自己的 WebDAV 服务器。
 
-本项目 fork 自 `hsien926/FreedomPlus` 并二次修改维护（该上游又基于 `xiaodesetingyongzhanghao/FreedomPlus` 二次修改），保留原项目来源与 GPL-3.0 许可，详见[来源与许可说明](NOTICE.md)。
+本项目 fork 自 `hsien926/FreedomPlus`（该上游又基于 `xiaodesetingyongzhanghao/FreedomPlus` 二次修改），保留原项目来源与 GPL-3.0 许可，详见[来源与许可说明](NOTICE.md)。
 
 [![最低 Android 7.0](https://img.shields.io/badge/Android-7.0%2B-green)](#适配版本)
 [![GPL-3.0 开源许可](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
@@ -23,9 +23,7 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 |---|---|
 | 安装基准 | Root + LSPosed、64 位主抖音 `com.ss.android.ugc.aweme` |
 | 最低 Android 版本 | Android 7.0 / API 24 |
-| **本 fork 已验证抖音版本** | **仅抖音 41.3.0**（用户提供的版本） |
-| 其他版本 | 31.7.1、38.6.0、40.6.0、40.8.0 等为上游 hsien926 的验证记录，本 fork 未逐一验证，**请自行测试** |
-| 抖音极速版、火山版 | 保留加载规则，未完成完整验证 |
+| 已验证抖音版本 | 仅抖音 41.3.0 |
 
 ## 安装与启用
 

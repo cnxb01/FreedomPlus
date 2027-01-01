@@ -30,9 +30,11 @@
 
 抖音 41.x 起，宿主内部**不再调用** `VideoViewHolder.getAweme()` 方法（改为直接访问字段）。原模块通过 `@OnAfter("getAweme")` hook 缓存当前作品信息（`HVideoViewHolder.aweme`），该方法不再被触发，导致 `aweme` 恒为 `null`，下载入口拿不到作品数据。
 
+反编译确认：抖音 41.3.0 的 `VideoViewHolder` 位于 `classes25.dex`，`getAweme()` 方法本身仍存在，返回的是字段 `D`（字节码 `iget-object this.D; return-object`），但宿主已改走直接字段访问，不再经过这个方法，所以 hook 它已经抓不到时机。
+
 ### 实现
 
-- 在 `HVideoViewHolder.kt` 的 `@OnAfter("bind")` 中，从 `bind(Aweme)` 的**第一个参数**提取作品信息（`bind` 每次绑定视频数据时必然被调用）：
+- 在 `HVideoViewHolder.kt` 的 `@OnAfter("bind")` 中，从 `bind(Aweme)` 的**第一个参数**提取作品信息（`bind` 每次绑定视频数据时必然被调用，是比 `getAweme()` 更可靠的触发点）：
 
   ```kotlin
   @OnAfter("bind")
@@ -47,7 +49,7 @@
   }
   ```
 
-- `HMainActivity` 保留 `currentAweme` 作为兜底来源。
+- `HMainActivity` 保留 `currentAweme` 作为兜底来源，避免首页复制链接下载这类不走 `bind` 的入口拿不到数据。
 
 ### 涉及文件
 
@@ -67,18 +69,29 @@
 
 ### 根因
 
-抖音 41.3.0 起，长按监听接口 `X.11ah` 被**大量类实现**，模块用 DexKit 的 `singleOrNull()` 定位唯一长按监听类时**匹配落空**，导致 `setResultVoid()` 拦截失效；同时 CANCEL 兜底逻辑被 `hookedListenerClasses.isEmpty()` 条件卡住，无法执行。
+抖音 41.3.0 把长按监听接口 `X.11ah`（方法 `LIZ(FF)V`，即 `(float,float)->void` 回调）抽象成通用接口，被**十几个类同时实现**（`X.0XCo`/`X.0eh9`/`X.0ehA`/`X.0x54`/`X.17QB` 等）。
+
+模块原来靠 DexKit 的 `singleOrNull()` 定位「唯一」的长按监听类，此时因不唯一而**返回 null**，长按监听类的 hook 根本没挂上，`setResultVoid()` 拦截自然失效。
+
+而 `onLongPress` 里的 `sendSyntheticCancel()`（发 ACTION_CANCEL 取消宿主原生长按定时器）这个兜底，又被 `hookedListenerClasses.isEmpty()` 这个前置条件卡住——监听类既然没命中、集合为空，兜底也被一并跳过，于是原生菜单照常弹出。
 
 ### 实现
 
-- **无条件 CANCEL**：只要本次长按需要接管（插件菜单/模块设置）或禁用，就发送 `ACTION_CANCEL` 取消宿主原生定时器，不再依赖长按监听类是否命中。
-- **新增「持有 LongPressLayout 字段」唯一匹配**：在 DexKit 之外，按「字段类型是长按监听接口且含 `(float,float)->void` 回调」从 View 字段动态定位并挂接长按监听类，解决 `singleOrNull` 落空问题。
+分两条线修复，缺一不可：
 
-  ```kotlin
-  if (LongPressPolicy.shouldBlockNative(action)) {
-      sendSyntheticCancel(view, state)
-  }
-  ```
+**① 无条件 CANCEL 兜底**：只要本次长按需要接管（插件菜单/模块设置）或禁用，就**总是**发 `ACTION_CANCEL` 取消宿主原生定时器，不再以「监听类是否命中」为前提：
+
+```kotlin
+if (LongPressPolicy.shouldBlockNative(action)) {
+    sendSyntheticCancel(view, state)
+}
+```
+
+这样即使 DexKit 完全没命中，也能靠 CANCEL 挡住原生菜单。
+
+**② 用「持有 LongPressLayout 字段」重新唯一锁定监听类**：视频 feed 的长按监听类有一个独有特征——**同时持有 `LongPressLayout` 字段和 `Aweme` 字段**（41.3.0 里是 `X.0XCo`，另持 `TeenFeedViewHolderRootLongPressPresent`）。用这个特征做 DexKit 匹配，就能从十几个实现里唯一锁定视频 feed 的长按监听类，恢复 `setResultVoid()` 的精准拦截。
+
+> 反编译时踩的坑：dex 的 `proto` `type_list` 里 `type_idx` 是 **2 字节（`<H`）**而非 4 字节，用 4 字节读会得到越界的假索引，误判成「方法签名变了」。这是定位监听类的关键细节。
 
 ### 涉及文件
 
@@ -114,6 +127,12 @@
 抖音 41.3.0 判断一张图是否是动图，主标识是 **`ImageUrlStruct.livePhotoType == 1`**（反编译 `X.C1Y7F.LIZIZ()`：`livePhotoType != 1` 则返回非动图），以及 **`clipType ∈ {1,3,4,5}`**（`X.C1Y94.LJIIJJI()`），而**不是** `video != null`。
 
 部分实况图的 `video` 字段为空，用 `video != null` 判断会误判成静态图。
+
+### 关键技术点：混淆后如何取到视频地址
+
+实况图的数据是「静态图 + 一段短视频」，短视频地址在 `ImageUrlStruct.video.play_addr`。抖音 41.x 把 `Video.play_addr` 字段**整体混淆成单字母 `a`**，直接按原字段名反射会抛 `NoSuchFieldError`。
+
+稳定的锚点是 Gson 的 **`@SerializedName` 注解**：注解值保存着原始 JSON 键（`play_addr`），字段名怎么混淆都不受影响；命中的字段值仍是 `VideoUrlModel` 子类，其 `urlList` 字段未被混淆，可反射读取。查找顺序为「`@SerializedName` 注解值匹配 → 原字段名匹配（旧版本）→ 按 `VideoUrlModel` 类型兜底」，三层兜底确保新旧版本都能取到地址。
 
 ### 实现
 
@@ -161,14 +180,14 @@ fun ImageUrlStruct.isLivePhoto(): Boolean {
 
 ## 5. 固定签名
 
-### 需求
+### 需求（为什么）
 
-每次 CI 编译出的 APK 签名保持一致，可**覆盖安装**旧版本，无需卸载重装。
+每次 CI 编译出的 APK 若用不同的签名，Android 系统会视为「不同签名的包」，无法**覆盖安装**旧版本，必须卸载重装（丢配置）。固定签名后，同一把密钥每次签出的包签名一致，可无缝覆盖升级。
 
 ### 实现
 
 - 生成固定 keystore `freedom-release.p12`（**PKCS12** 格式，口令 `freedomplus`，别名 `freedom`）；
-- `app/build.gradle` 显式声明 `storeType "PKCS12"`，避免 AGP 按 `.jks` 扩展名误判为旧式 JKS；
+- `app/build.gradle` 显式声明 `storeType "PKCS12"`——之所以用 PKCS12 而不是传统 `.jks`（JKS 格式）：PKCS12 是 JDK 9+ 的默认密钥库格式、跨工具兼容性更好；而 AGP 会按 `.jks` 扩展名误判成旧式 JKS 导致解析失败，所以必须显式声明类型。
 - 将 keystore 以 Base64 加密写入 GitHub Actions 的 4 个 Secrets（`KEYSTORE_BASE64` / `KEYSTORE_STORE_PASSWORD` / `KEYSTORE_KEY_ALIAS` / `KEYSTORE_KEY_PASSWORD`），CI 通过 `tools/release_checks.py restore-signing` 恢复并签 release APK；
 - 证书 SHA-256 固定为 `c66b8e038703c96957105f0f812de6bf2456374ece240505052c757df703af0f`。
 
@@ -188,21 +207,23 @@ fun ImageUrlStruct.isLivePhoto(): Boolean {
 
 ## 6. 构建流程简化
 
-### 需求
+### 需求（为什么）
 
-编译时只编译产出 APK 的模块（app，其依赖 `core`/`webdav`/`ktutils` 自动编译），不跑 JVM 单元测试、Python 回归与 debug APK 编译，加快编译。
+上游 CI 每次编译会跑 JVM 单元测试、Python 回归、编译 debug APK 并做一堆 APK 校验，这些是为「对外公开发布正式版」设计的质量闸门，耗时且对本 fork（自用）用不上。本 fork 只需要编译出能覆盖安装的那个签名 release APK。
 
 ### 实现
 
 `.github/workflows/build.yml` 简化为：
 
-- 恢复固定 keystore → `./gradlew :app:assembleRelease`（仅编译 release APK）→ 上传签名 APK；
+- 恢复固定 keystore → `./gradlew :app:assembleRelease`（仅编译 release APK，依赖的 `core`/`webdav`/`ktutils` 自动编译）→ 上传签名 APK；
 - 移除 `:core:testDebugUnitTest` / `:core:testReleaseUnitTest` / `:app:assembleDebug` 及 Python 回归、APK 校验步骤。
+
+> 测试与校验代码本身未删除，仍在 `core/src/test` 和 `tools/` 目录，需要时可手动执行。
 
 ---
 
 ## 说明
 
-- 本 fork 的所有改动均基于抖音 41.3.0 反编译与真机（荣耀）验证；
-- 实况图下载组装后的动态照片能否被荣耀相册识别为动态照片并长按播放，需真机进一步验证；
+- 本 fork 的所有改动均基于**抖音 41.3.0**（用户提供的版本）反编译与真机（荣耀）验证，其余抖音版本未逐一验证。
+- 实况图下载组装后的动态照片能否被荣耀相册识别为动态照片并长按播放，需真机进一步验证。
 - 若仍有异常，需加诊断日志抓取真机 `livePhotoType`/`clipType`/`video` 实际值以精准定位。
