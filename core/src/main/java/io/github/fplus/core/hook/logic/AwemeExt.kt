@@ -20,15 +20,27 @@ fun Aweme.createDate(): String {
 }
 
 suspend fun Aweme.cityInfo(): String {
+    // 抖音 20.5.0 起作品属地由服务端直接下发到 ipAttribution 字段（IP 属地，
+    // 境内显示到省、境外显示到国家），无需联网反查。优先直接返回它。
+    val attribution = runCatching { ipAttribution?.trim() }.getOrNull()
+    if (!attribution.isNullOrEmpty()) {
+        return attribution
+    }
+
+    // 兜底：旧版抖音（或 ipAttribution 未下发）时，用 city 城市代码联网反查省市县。
     return withContext(Dispatchers.IO) {
         runCatching {
-            val result = KHttpUtils.get("http://api.ip33.com/Area_Code/GetArea/?code=$city")
+            val cityCode = city?.trim()
+            if (cityCode.isNullOrEmpty()) {
+                return@runCatching ""
+            }
+            val result = KHttpUtils.get("http://api.ip33.com/Area_Code/GetArea/?code=$cityCode")
             val areaJson = result.parseJSON()
             val province = areaJson.getStringOrDefault("province")
-            val city = areaJson.getStringOrDefault("city")
+            val cityName = areaJson.getStringOrDefault("city")
             val county = areaJson.getStringOrDefault("county")
 
-            "$province $city $county".trim()
+            "$province $cityName $county".trim()
         }.getOrElse {
             XplerLog.e(it)
             "获取失败"
